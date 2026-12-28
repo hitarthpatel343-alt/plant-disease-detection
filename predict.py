@@ -16,6 +16,9 @@ MODEL_PATH = BASE_DIR / "best_real_resnet18.pth"
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+# Initial confidence threshold for testing
+CONFIDENCE_THRESHOLD = 80.0
+
 
 # --------------------------------------------------
 # 2. Image preprocessing
@@ -67,6 +70,7 @@ def load_model():
     print("Model loaded successfully!")
     print(f"Number of classes: {num_classes}")
     print(f"Device: {DEVICE}")
+    print(f"Confidence threshold: {CONFIDENCE_THRESHOLD:.0f}%")
 
     return model, class_names
 
@@ -92,7 +96,6 @@ def predict_disease(image_path, model, class_names):
 
     with torch.inference_mode():
         outputs = model(image_tensor)
-
         probabilities = torch.softmax(outputs, dim=1)
 
         top_probabilities, top_indices = torch.topk(
@@ -111,7 +114,25 @@ def predict_disease(image_path, model, class_names):
             "confidence": probability * 100
         })
 
-    return results
+    # Check the highest prediction confidence
+    highest_confidence = results[0]["confidence"]
+
+    if highest_confidence < CONFIDENCE_THRESHOLD:
+        return {
+            "status": "uncertain",
+            "message": "No Reliable Conclusion",
+            "highest_confidence": highest_confidence,
+            "threshold": CONFIDENCE_THRESHOLD,
+            "predictions": results
+        }
+
+    return {
+        "status": "prediction",
+        "message": "Prediction available",
+        "highest_confidence": highest_confidence,
+        "threshold": CONFIDENCE_THRESHOLD,
+        "predictions": results
+    }
 
 
 # --------------------------------------------------
@@ -127,25 +148,60 @@ if __name__ == "__main__":
     ).strip().strip('"')
 
     try:
-        results = predict_disease(
+        result = predict_disease(
             image_path,
             model,
             class_names
         )
 
         print("\n" + "=" * 45)
-        print("PLANT DISEASE PREDICTION")
+        print("PLANT DISEASE DETECTION")
         print("=" * 45)
 
-        for position, result in enumerate(results, start=1):
-            print(f"\n{position}. {result['disease']}")
+        if result["status"] == "uncertain":
+
+            print("\n⚠️ NO RELIABLE CONCLUSION")
             print(
-                f"   Model confidence: "
-                f"{result['confidence']:.2f}%"
+                "The model could not make a prediction "
+                "with sufficient confidence."
+            )
+            print(
+                f"\nHighest confidence: "
+                f"{result['highest_confidence']:.2f}%"
+            )
+            print(
+                f"Required threshold: "
+                f"{result['threshold']:.2f}%"
+            )
+            print(
+                "\nPlease upload a clearer image of the "
+                "affected plant leaf."
             )
 
-        print("\nNote: Confidence is not a guarantee")
-        print("that the prediction is correct.")
+        else:
+
+            print("\nPredicted disease:")
+            print(result["predictions"][0]["disease"])
+
+            print(
+                f"\nConfidence: "
+                f"{result['highest_confidence']:.2f}%"
+            )
+
+            print("\nTop 3 predictions:")
+
+            for position, prediction in enumerate(
+                result["predictions"], start=1
+            ):
+                print(
+                    f"{position}. {prediction['disease']} - "
+                    f"{prediction['confidence']:.2f}%"
+                )
+
+        print(
+            "\nNote: Confidence is not a guarantee "
+            "that the prediction is correct."
+        )
 
     except (FileNotFoundError, OSError, ValueError) as error:
         print(f"\nError: {error}")
